@@ -1,0 +1,5 @@
+# Bundle patch: one Host row loads index.js; the dsh.client declaration makes the
+# web app load ./client.js as the browser half.
+- insert:
+    - id: dsh-diary
+      name: dsh-diary

@@ -1,0 +1,10 @@
+{
+  "meta": {
+    "title": "Context diary (dsh-diary)",
+    "description": "Asks the model to write a work diary at 33% and 67% context: what it did, what it learned, what broke, and what it would do differently. Entries are local Markdown files, searchable, hideable and removable, shared across workspaces."
+  },
+  "entry": {
+    "title": "Diary",
+    "guide": "Context checkpoints and work diary"
+  }
+}
