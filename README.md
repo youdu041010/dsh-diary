@@ -4,6 +4,16 @@
 并维护一个可检索的索引。目标是：压缩上下文之后，还能知道「我做过什么、踩过什么坑、
 当时怎么想的」。
 
+## 安装
+
+在使用 DSH 桌面端的电脑上运行：
+
+```sh
+dsh plugin --profile desktop add https://github.com/youdu041010/dsh-diary/releases/download/v0.1.0/dsh-diary-0.1.0.tgz
+```
+
+使用 Web 版时，把命令中的 `desktop` 改为 `web`。回到 DSH，在会话中输入 `/diary` 可以写下第一条日记，之后可在侧栏「日记」中查看和检索。
+
 ## 为什么这样触发（缓存安全）
 
 提醒以 `user/message` 的形式**追加到会话尾部**，`source.kind = 'dsh-diary'`、
