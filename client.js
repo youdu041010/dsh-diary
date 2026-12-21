@@ -19,30 +19,34 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react');
     const h = React.createElement;
-    const { useEffect, useMemo, useState, useCallback, useRef } = React;
+    const { useEffect, useState, useCallback, useRef } = React;
 
     // ---------------------------------------------------------------- HTTP
     const CANDIDATES = ['/api/dsh-diary', '/dsh-diary/api'];
     let BASE = null;
 
-    const resolveBase = async () => {
-      if (BASE !== null) return BASE;
-      for (const candidate of CANDIDATES) {
-        try {
-          const response = await fetch(`${candidate}/health`, {
-            credentials: 'same-origin',
-            signal: AbortSignal.timeout(2500),
-          });
-          if (response.ok) {
-            BASE = candidate;
-            return candidate;
-          }
-        } catch {
-          // 试下一条
+    const isHealth = (data) => typeof data?.root === 'string' && data.root.trim() !== ''
+      && typeof data.writable === 'boolean' && data.ok === data.writable;
+    let discovering = null;
+    const resolveBase = () => {
+      if (BASE !== null) return Promise.resolve({ base: BASE });
+      // Desktop and source routes differ. Share the probe; a 200 HTML shell is not /health.
+      return discovering ??= (async () => {
+        for (const candidate of CANDIDATES) {
+          try {
+            const response = await fetch(`${candidate}/health`, {
+              mode: 'same-origin', credentials: 'same-origin', signal: AbortSignal.timeout(2500),
+            });
+            const health = response.ok && await response.json();
+            if (isHealth(health)) {
+              BASE = candidate;
+              return { base: candidate, health };
+            }
+          } catch { /* try the other existing route */ }
         }
-      }
-      BASE = CANDIDATES[0];
-      return BASE;
+        // Keep other endpoints usable, but do not cache an unverified route across retries.
+        return { base: CANDIDATES[0], health: null };
+      })().finally(() => { discovering = null; });
     };
 
     const asJson = async (response) => {
@@ -57,29 +61,74 @@ window.__ModuleLoader__.load({
         const detail = data?.error || text.slice(0, 160) || response.statusText;
         throw new Error(`HTTP ${response.status}${detail ? '：' + detail : ''}`);
       }
+      if (data === null || typeof data !== 'object' || Array.isArray(data)) throw new Error(t('invalidResponse'));
       return data;
     };
 
     const apiGet = async (path) => {
-      const base = await resolveBase();
+      const { base, health } = await resolveBase();
+      if (path === '/health' && health !== undefined) {
+        if (health === null) throw new Error('No valid /health response');
+        return health;
+      }
       const response = await fetch(`${base}${path}`, {
-        credentials: 'same-origin',
+        mode: 'same-origin', credentials: 'same-origin',
         signal: AbortSignal.timeout(15000),
       });
       return asJson(response);
     };
 
     const apiPost = async (path, body) => {
-      const base = await resolveBase();
+      const { base } = await resolveBase();
       const response = await fetch(`${base}${path}`, {
         method: 'POST',
-        credentials: 'same-origin',
+        mode: 'same-origin', credentials: 'same-origin',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(body ?? {}),
         signal: AbortSignal.timeout(120000),
       });
       return asJson(response);
     };
+
+    // Use an owned namespace: an older client may have left its original dictionary registered.
+    const NS = 'dsh-diary-ui';
+    const copy = {
+      library: ['当前知识库路径', 'Current library path', '使用中のライブラリパス'],
+      loading: ['读取中…', 'Loading…', '読み込み中…'],
+      locationFailed: ['无法读取当前路径。', 'Could not read the current path.', '現在のパスを取得できません。'],
+      notWritable: ['目录不可写', 'Directory is not writable', '書き込み不可'],
+      retry: ['重试', 'Retry', '再試行'],
+      copyPath: ['复制路径', 'Copy path', 'パスをコピー'],
+      copiedPath: ['已复制路径', 'Path copied', 'パスをコピーしました'],
+      copyFailed: ['复制失败。请选中文本后手动复制。', 'Copy failed. Select the text and copy it manually.', 'コピーできませんでした。テキストを選択してコピーしてください。'],
+      guide: ['在当前会话查历史故障', 'Look up past failures in the current chat', '現在の会話で過去の障害を調べる'],
+      guideGlobal: ['查历史故障：在会话中提问', 'Look up past failures in a chat', '会話で過去の障害を調べる'],
+      restore: ['恢复示例', 'Restore example', '質問例に戻す'],
+      editRoot: ['修改保存目录（保存后生效）', 'Change storage directory (save to apply)', '保存先を変更（保存後に反映）'],
+      instructions: ['将示例中的症状换成一句简短描述。不要粘贴整段日志、密钥或其他敏感信息。', 'Replace the example symptom with a short description. Do not paste logs, keys or other sensitive information.', '例の症状を短い説明に書き換えてください。ログや鍵などの機密情報は貼り付けないでください。'],
+      question: ['提问示例（可编辑）', 'Example question (editable)', '質問例（編集可）'],
+      sample: ['请用 diary_failure_search 在当前会话的工作区查找“连接超时”的历史记录，区分已核验的办法与仅供参考的来源。', 'Use diary_failure_search in this chat’s workspace to look up “connection timed out”. Distinguish verified past fixes from references.', 'diary_failure_search でこの会話のワークスペース内の「接続タイムアウト」を調べ、過去に検証済みの対処法と参考資料を区別してください。'],
+      handoff: ['粘贴到目标工作区的会话，确认后自行发送。这里不查询、不写日记；结果在会话中查看。', 'Paste into a chat in the intended workspace. Review it before sending. This panel does not run the lookup or write a diary entry; results appear in chat.', '対象ワークスペースの会話に貼り付け、確認してから送信してください。ここでは検索や日記の作成はしません。結果は会話で確認できます。'],
+      copyQuestion: ['复制提问', 'Copy question', '質問をコピー'],
+      copiedQuestion: ['已复制提问，尚未发送', 'Question copied, not sent', '質問をコピーしました（未送信）'],
+      browse: ['全库筛选', 'Filter library', '全体を絞り込み'],
+      keywords: ['关键词、项目或文件路径', 'Keyword, project or file path', 'キーワード、プロジェクト、ファイルパス'],
+      workspace: ['工作区筛选', 'Workspace filter', 'ワークスペースの絞り込み'],
+      trigger: ['触发方式筛选', 'Trigger filter', 'トリガーの絞り込み'],
+      noMatch: ['没有符合这些条件的日记。', 'No entries match these filters.', '条件に一致する日記はありません。'],
+      clear: ['清除筛选', 'Clear filters', '絞り込みを解除'],
+      empty: ['知识库中还没有日记。', 'No entries in this library yet.', 'ライブラリにはまだ日記がありません。'],
+      hiddenOnly: ['当前只有隐藏条目。勾选“含隐藏”即可查看。', 'All entries are hidden. Include hidden entries to view them.', 'すべての項目は非表示です。「非表示を含む」を選択してください。'],
+      showHidden: ['含隐藏', 'Include hidden', '非表示を含む'],
+      invalidResponse: ['日记服务返回了无法识别的响应。', 'Unexpected response from the diary service.', '日記サービスから予期しない応答が返されました。'],
+      sessionEmpty: ['最近记录中未找到本会话的日记，可到左侧“日记”筛选查看。', 'No entries for this chat among recent records. Open Diary in the left sidebar to search the library.', '最近の記録にこの会話の日記はありません。左の「日記」でライブラリを絞り込めます。'],
+      listFailed: ['无法读取日记列表。', 'Could not load the diary list.', '日記の一覧を取得できません。'],
+      settingsFile: ['设置文件位置固定，不随知识库目录迁移：', 'Settings stay at this fixed location when the library moves:', 'ライブラリを移動しても設定ファイルの場所は変わりません：'],
+      panelGuide: ['从左侧“日记”筛选全库条目。要按症状查找历史办法，可使用下面的提问示例。', 'Open Diary in the left sidebar to filter all entries. To look up past fixes by symptom, use the chat question below.', '左の「日記」から全項目を絞り込めます。過去の対処法を症状から調べるには、下の質問例を使ってください。'],
+    };
+    const dictionary = (col) => Object.fromEntries(Object.entries(copy).map(([key, texts]) => [key, texts[col]]));
+    const fallbackText = (key, fallback) => fallback ?? copy[key]?.[0] ?? (key === 'entry.title' ? '日记' : key);
+    let t = fallbackText;
 
     // ------------------------------------------------------------ 小工具
     const fmtBytes = (value) => {
@@ -427,6 +476,24 @@ window.__ModuleLoader__.load({
 .dshd-section-title{margin:2px 0 0;font-size:13px;line-height:20px;font-weight:600;}
 .dshd-hint{font-size:11px;line-height:16px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere;}
 .dshd-rail{display:inline-flex;align-items:center;justify-content:center;flex:none;}
+.dshd-location,.dshd-guide,.dshd-bundle{min-width:0;flex:none;box-sizing:border-box;}
+.dshd-location{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;padding:6px 10px;
+  border:1px solid var(--dsw-alias-border-l1);border-radius:8px;background:var(--dsw-alias-bg-layer-1);}
+.dshd-location strong,.dshd-filter-label{font-weight:600;font-size:12px;}
+.dshd-path,.dshd-question{min-width:0;box-sizing:border-box;font:inherit;font-size:12px;line-height:18px;
+  color:var(--dsw-alias-label-primary);overflow-wrap:anywhere;}
+.dshd-path{flex:1 1 180px;max-width:100%;height:auto;field-sizing:content;max-height:64px;
+  padding:3px 4px;resize:none;border:none;background:transparent;font-family:ui-monospace,Consolas,monospace;user-select:text;}
+.dshd-copy{display:inline-flex;align-items:center;flex-wrap:wrap;gap:4px 8px;min-width:0;}
+.dshd-guide>summary{cursor:pointer;width:fit-content;max-width:100%;font-weight:600;overflow-wrap:anywhere;}
+.dshd-guide-body,.dshd-bundle{display:grid;gap:6px;}
+.dshd-guide-body{margin-top:6px;padding-inline-start:10px;border-inline-start:2px solid var(--dsw-alias-border-l2);}
+.dshd-guide-body label{display:grid;gap:2px;}
+.dshd-question{width:100%;padding:5px 8px;border-radius:8px;border:1px solid var(--dsw-alias-border-l2);
+  background:var(--dsw-alias-bg-base);resize:vertical;min-height:42px;}
+.dshd-location :focus-visible,.dshd-guide :focus-visible,.dshd-bar :focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px;}
+.dshd-root[data-root]>.dshd-split{min-height:8rem;}
+.dshd-root[data-compact]>.dshd-head{flex-wrap:wrap;}
 `;
 
     /** 侧栏/面板图标：日记本 + 进度弧，跟随宿主传递的 size。 */
@@ -612,8 +679,68 @@ window.__ModuleLoader__.load({
         renderMarkdown(parsed.body));
     }
 
+    function useHealth(reloadKey) {
+      const [health] = useAsync(async () => {
+        const data = await apiGet('/health');
+        if (!isHealth(data)) throw new Error('Invalid /health response');
+        return { root: data.root, writable: data.writable, entries: data.entries, hidden: data.hidden };
+      }, [reloadKey]);
+      return health;
+    }
+
+    // Only an explicit button activation writes the displayed value to the clipboard.
+    function CopyAction({ t, value, label, success }) {
+      const [message, setMessage] = useState(null);
+      return h('span', { className: 'dshd-copy' },
+        h('button', { type: 'button', className: 'dshd-btn', disabled: !value.trim(), onClick: async () => {
+          try {
+            await navigator.clipboard.writeText(value);
+            setMessage(success);
+          } catch { setMessage('copyFailed'); }
+        } }, t(label)),
+        h('span', { role: 'status', className: message === 'copyFailed' ? 'dshd-error' : 'dshd-hint' }, message && t(message)));
+    }
+
+    function LibraryLocation({ t, health, retry }) {
+      const root = !health.loading && !health.error ? health.data?.root : null;
+      return h('div', { className: 'dshd-location', role: 'group', 'aria-label': t('library') },
+        h('strong', null, t('library')),
+        root ? h('textarea', { className: 'dshd-path', rows: 1, readOnly: true, value: root,
+          dir: 'ltr', translate: 'no', spellCheck: false, title: root, 'aria-label': t('library') }) : null,
+        h('span', { role: 'status', className: health.error ? 'dshd-error' : 'dshd-sub' },
+          health.loading ? t('loading') : !root ? t('locationFailed') : health.data.writable ? '' : t('notWritable')),
+        root ? h(CopyAction, { key: root, t, value: root, label: 'copyPath', success: 'copiedPath' })
+          : !health.loading && h('button', { type: 'button', className: 'dshd-btn', onClick: retry }, t('retry')));
+    }
+
+    function FailureGuide({ t, inSession = false }) {
+      const [edited, setEdited] = useState(null);
+      const value = edited ?? t('sample');
+      return h('details', { className: 'dshd-guide' },
+        h('summary', null, t(inSession ? 'guide' : 'guideGlobal')),
+        h('div', { className: 'dshd-guide-body' },
+          h('span', { className: 'dshd-sub' }, t('instructions')),
+          h('label', null, h('span', { className: 'dshd-hint' }, t('question')),
+            h('textarea', { className: 'dshd-question', rows: 2, value, spellCheck: false, autoComplete: 'off',
+              onChange: (event) => setEdited(event.target.value) })),
+          h('span', { className: 'dshd-sub' }, t('handoff')),
+          h('div', { className: 'dshd-row' },
+            h(CopyAction, { key: value, t, value, label: 'copyQuestion', success: 'copiedQuestion' }),
+            h('button', { type: 'button', className: 'dshd-btn', 'data-ghost': '', disabled: edited === null,
+              onClick: () => setEdited(null) }, t('restore')))));
+    }
+
+    function BundleInfo({ t }) {
+      useStyles();
+      const [revision, setRevision] = useState(0);
+      const health = useHealth(revision);
+      return h('div', { className: 'dshd-bundle' },
+        h(LibraryLocation, { t, health, retry: () => setRevision((n) => n + 1) }),
+        h('span', { className: 'dshd-sub' }, t('panelGuide')), h(FailureGuide, { t }));
+    }
+
     // ------------------------------------------------------- 主面板（左侧栏）
-    function Panel() {
+    function Panel({ t }) {
       useStyles();
       const [query, setQuery] = useState('');
       const [workspace, setWorkspace] = useState('');
@@ -625,27 +752,27 @@ window.__ModuleLoader__.load({
       const [reloadKey, setReloadKey] = useState(0);
 
       const listDeps = [query, workspace, trigger, showHidden, reloadKey];
-      const [listState, reloadList] = useAsync(async () => {
+      const [listState] = useAsync(async () => {
         const params = new URLSearchParams();
         if (query.trim() !== '') params.set('q', query.trim());
         if (workspace !== '') params.set('workspace', workspace);
         if (trigger !== '') params.set('trigger', trigger);
         if (showHidden) params.set('includeHidden', '1');
         params.set('limit', '300');
-        return apiGet(`/list?${params.toString()}`);
+        const data = await apiGet(`/list?${params.toString()}`);
+        if (data?.ok !== true || !Array.isArray(data.items)) throw new Error(t('listFailed'));
+        return data;
       }, listDeps);
 
-      const [health, reloadHealth] = useAsync(() => apiGet('/health'), [reloadKey]);
-      const [entryState, reloadEntry] = useAsync(async () => {
+      const health = useHealth(reloadKey);
+      const [entryState] = useAsync(async () => {
         if (selected === null) return null;
         return apiGet(`/entry?id=${encodeURIComponent(selected)}`);
       }, [selected, reloadKey]);
 
       const refreshAll = useCallback(() => {
         setReloadKey((value) => value + 1);
-        reloadList();
-        reloadHealth();
-      }, [reloadList, reloadHealth]);
+      }, []);
 
       const onDelete = useCallback(async (item) => {
         try {
@@ -681,18 +808,12 @@ window.__ModuleLoader__.load({
 
       const items = listState.data?.items ?? [];
       const facets = listState.data?.facets ?? { workspaces: [], tags: [], triggers: [] };
-      const stats = useMemo(() => {
-        const total = listState.data?.total ?? 0;
-        return { total: listState.data?.facets?.total ?? total };
-      }, [listState.data]);
+      const filtered = query.trim() !== '' || workspace !== '' || trigger !== '';
+      const count = (value) => listState.data ? String(value ?? 0) : '—';
 
       return h('div', { className: 'dshd-root', 'data-root': '' },
         h('div', { className: 'dshd-head' },
-          h('div', { className: 'dshd-title' },
-            h('h1', null, '日记'),
-            h('span', { className: 'dshd-sub' },
-              health.data?.root ?? '正在读取保存路径…',
-              health.data?.writable === false ? ' · 不可写' : '')),
+          h('div', { className: 'dshd-title' }, h('h1', null, t('entry.title'))),
           h('div', { className: 'dshd-actions' },
             h('button', {
               type: 'button',
@@ -710,31 +831,34 @@ window.__ModuleLoader__.load({
             h('button', {
               type: 'button',
               className: 'dshd-btn',
-              onClick: () => { setReloadKey((value) => value + 1); },
+              onClick: refreshAll,
             }, '刷新'))),
 
+        h(LibraryLocation, { t, health, retry: refreshAll }),
         h('div', { className: 'dshd-stats' },
-          h('div', { className: 'dshd-stat' }, h('b', null, String(stats.total ?? 0)), h('span', null, '总条目')),
-          h('div', { className: 'dshd-stat' }, h('b', null, String(facets.workspaces?.length ?? 0)), h('span', null, '工作区')),
-          h('div', { className: 'dshd-stat' }, h('b', null, String(facets.tags?.length ?? 0)), h('span', null, '标签')),
-          h('div', { className: 'dshd-stat' }, h('b', null, String(facets.hidden ?? 0)), h('span', null, '已隐藏'))),
+          h('div', { className: 'dshd-stat' }, h('b', null, count(facets.total)), h('span', null, '总条目')),
+          h('div', { className: 'dshd-stat' }, h('b', null, count(facets.workspaces?.length)), h('span', null, '工作区')),
+          h('div', { className: 'dshd-stat' }, h('b', null, count(facets.tags?.length)), h('span', null, '标签')),
+          h('div', { className: 'dshd-stat' }, h('b', null, count(facets.hidden)), h('span', null, '已隐藏'))),
 
+        h(FailureGuide, { t }),
         h('div', { className: 'dshd-bar' },
+          h('strong', { className: 'dshd-filter-label' }, t('browse')),
           h('input', {
-            className: 'dshd-input',
-            placeholder: '搜索：关键词 / 项目名 / 文件路径',
+            className: 'dshd-input', 'aria-label': t('browse'),
+            placeholder: t('keywords'),
             value: query,
             onChange: (event) => setQuery(event.target.value),
           }),
           h('select', {
-            className: 'dshd-select',
+            className: 'dshd-select', 'aria-label': t('workspace'),
             value: workspace,
             onChange: (event) => setWorkspace(event.target.value),
           },
             h('option', { value: '' }, '全部工作区'),
             (facets.workspaces ?? []).map((item) => h('option', { key: item.name, value: item.name }, `${item.name}（${item.count}）`))),
           h('select', {
-            className: 'dshd-select',
+            className: 'dshd-select', 'aria-label': t('trigger'),
             value: trigger,
             onChange: (event) => setTrigger(event.target.value),
           },
@@ -745,13 +869,17 @@ window.__ModuleLoader__.load({
             h('option', { value: 'compaction' }, '压缩')),
           h('label', { className: 'dshd-check' },
             h('input', { type: 'checkbox', checked: showHidden, onChange: (event) => setShowHidden(event.target.checked) }),
-            '含隐藏')),
-        listState.error !== null ? h('p', { className: 'dshd-error' }, listState.error) : null,
+            t('showHidden'))),
+        listState.error !== null ? h('p', { className: 'dshd-error', role: 'status' }, listState.error) : null,
 
         h('div', { className: 'dshd-split', 'data-single': selected === null ? '' : undefined },
-          h('div', { className: 'dshd-grid' },
-            listState.loading && items.length === 0 ? h('div', { className: 'dshd-empty' }, '加载中…') : null,
-            !listState.loading && items.length === 0 ? h('div', { className: 'dshd-empty' }, '还没有日记。当上下文到 33%/67% 时，模型会自己写一条。') : null,
+          h('div', { className: 'dshd-grid', 'aria-busy': listState.loading },
+            listState.loading && items.length === 0 ? h('div', { className: 'dshd-empty' }, t('loading')) : null,
+            !listState.loading && listState.error === null && items.length === 0 ? h('div', { className: 'dshd-empty' },
+              h('span', { role: 'status' }, t(filtered ? 'noMatch' : !showHidden && facets.hidden > 0 ? 'hiddenOnly' : 'empty')),
+              filtered ? h('button', { type: 'button', className: 'dshd-btn', 'data-ghost': '', onClick: () => {
+                setQuery(''); setWorkspace(''); setTrigger(''); setShowHidden(false); setSelected(null);
+              } }, t('clear')) : null) : null,
             items.map((item) => h(EntryCard, {
               key: item.id,
               item,
@@ -791,14 +919,18 @@ window.__ModuleLoader__.load({
     }
 
     // ------------------------------------------------- 右侧栏 / 会话视图共用体
-    function SessionBody({ sessionId, compact }) {
+    function SessionBody({ t, sessionId, compact }) {
       useStyles();
       const [reloadKey, setReloadKey] = useState(0);
       const [selected, setSelected] = useState(null);
       const [toast, setToast] = useState(null);
       useToastBus(setToast);
 
-      const [state, reload] = useAsync(async () => apiGet(`/session?sessionId=${encodeURIComponent(sessionId ?? '')}`), [sessionId, reloadKey]);
+      const [state] = useAsync(async () => {
+        const data = await apiGet(`/session?sessionId=${encodeURIComponent(sessionId ?? '')}`);
+        if (data.ok !== true || !Array.isArray(data.items)) throw new Error(t('listFailed'));
+        return data;
+      }, [sessionId, reloadKey]);
       const [entryState] = useAsync(async () => {
         if (selected === null) return null;
         return apiGet(`/entry?id=${encodeURIComponent(selected)}`);
@@ -833,7 +965,7 @@ window.__ModuleLoader__.load({
             h('h1', null, compact ? '日记' : '本会话日记'),
             h('span', { className: 'dshd-sub' },
               checkpoint === null
-                ? (state.data === null ? '读取中…' : '本会话暂无检查点状态')
+                ? (state.error !== null ? null : state.loading ? t('loading') : '本会话暂无检查点状态')
                 : `已写 33%×${checkpoint.firedLow} / 67%×${checkpoint.firedHigh}${checkpoint.missed > 0 ? ` · 漏写 ${checkpoint.missed}` : ''}`)),
           h('div', { className: 'dshd-actions' },
             h('button', { type: 'button', className: 'dshd-btn', 'data-primary': '', onClick: writeNow }, '现在写一条'),
@@ -844,10 +976,11 @@ window.__ModuleLoader__.load({
           pressure.window > 0
             ? `${Math.round(pressure.tokens)} / ${pressure.window} tokens · 来源 ${pressure.source}`
             : `${Math.round(pressure.tokens)} tokens · 未取到窗口大小`),
-        state.error !== null ? h('p', { className: 'dshd-error' }, state.error) : null,
+        h(FailureGuide, { t, inSession: true, key: sessionId }),
+        state.error !== null ? h('p', { className: 'dshd-error', role: 'status' }, state.error) : null,
 
         items.length === 0
-          ? h('div', { className: 'dshd-empty' }, '这个会话还没有日记。到 33%/67% 时模型会自己写，也可以点「现在写一条」。')
+          ? state.error !== null ? null : h('div', { className: 'dshd-empty' }, t(state.loading ? 'loading' : 'sessionEmpty'))
           : h('div', { className: 'dshd-grid' },
             items.map((item) => h(EntryCard, {
               key: item.id,
@@ -906,15 +1039,16 @@ window.__ModuleLoader__.load({
     }
 
     // ------------------------------------------------------------ 设置页
-    function Settings({ compact }) {
+    function Settings({ t, compact }) {
       useStyles();
+      const rootFieldId = React.useId();
       const [reloadKey, setReloadKey] = useState(0);
       const [toast, setToast] = useState(null);
       useToastBus(setToast);
       const [draft, setDraft] = useState(null);
       const [saving, setSaving] = useState(false);
       const [state] = useAsync(async () => apiGet('/settings'), [reloadKey]);
-      const [health] = useAsync(async () => apiGet('/health'), [reloadKey]);
+      const health = useHealth(reloadKey);
 
       useEffect(() => {
         if (state.data?.settings !== undefined && draft === null) setDraft({ ...state.data.settings });
@@ -968,7 +1102,7 @@ window.__ModuleLoader__.load({
             h('button', { type: 'button', className: 'dshd-btn', 'data-primary': '', disabled: saving, onClick: save }, saving ? '保存中…' : '保存'),
             h('button', { type: 'button', className: 'dshd-btn', onClick: () => setReloadKey((n) => n + 1) }, '刷新'))),
 
-        health.data === null ? null : h('div', { className: 'dshd-stats' },
+        health.loading || !health.data ? null : h('div', { className: 'dshd-stats' },
           h('div', { className: 'dshd-stat' }, h('b', null, String(health.data.entries ?? 0)), h('span', null, '条目')),
           h('div', { className: 'dshd-stat' }, h('b', null, health.data.writable ? '可写' : '不可写'), h('span', null, '目录状态')),
           h('div', { className: 'dshd-stat' }, h('b', null, String(health.data.hidden ?? 0)), h('span', null, '已隐藏'))),
@@ -976,16 +1110,16 @@ window.__ModuleLoader__.load({
         state.error !== null ? h('p', { className: 'dshd-error' }, state.error) : null,
 
         h('div', { className: 'dshd-field' },
-          h('label', null, '保存目录'),
+          h('label', { htmlFor: rootFieldId }, t('editRoot')),
           h('div', { className: 'dshd-row' },
             h('input', {
-              className: 'dshd-input',
+              id: rootFieldId, className: 'dshd-input', spellCheck: false, autoComplete: 'off',
               value: value.root ?? '',
               placeholder: '留空使用 ~/.dsh/dsh-diary',
               onChange: (event) => set('root', event.target.value),
             }),
             h('button', { type: 'button', className: 'dshd-btn', onClick: pickDirectory }, '选择')),
-          h('small', null, `当前生效：${health.data?.root ?? '—'}${health.data?.writable === false ? '（不可写！）' : ''}`)),
+          h(LibraryLocation, { t, health, retry: () => setReloadKey((n) => n + 1) })),
 
         h('p', { className: 'dshd-section-title' }, '检查点'),
         h('div', { className: 'dshd-grid2' },
@@ -1052,7 +1186,8 @@ window.__ModuleLoader__.load({
               }
             },
           }, '重建索引'),
-          h('span', { className: 'dshd-hint' }, '设置保存在保存目录下的 settings.json；删掉即恢复默认。')),
+          h('span', { className: 'dshd-hint' }, t('settingsFile'), ' ',
+            h('code', { translate: 'no' }, state.data?.file || '~/.dsh/dsh-diary/settings.json'))),
 
         toast === null ? null : h('div', { className: 'dshd-toast' },
           h('span', null, toast.text),
@@ -1164,12 +1299,12 @@ window.__ModuleLoader__.load({
           return;
         }
 
-        let t = (key, fallback) => fallback ?? key;
         try {
           const locale = ctx.get('locale');
           if (locale?.register !== undefined) {
-            locale.register('dsh-diary', {
+            ctx.effect(() => locale.register(NS, {
               zh: {
+                ...dictionary(0),
                 'entry.title': '日记',
                 'entry.guide': '上下文检查点与工作日记',
                 'slash.section': '日记',
@@ -1181,6 +1316,7 @@ window.__ModuleLoader__.load({
                 'slash.compact.desc': '先让模型写日记，等这一轮结束再压缩这段上下文',
               },
               en: {
+                ...dictionary(1),
                 'entry.title': 'Diary',
                 'entry.guide': 'Context checkpoints and work diary',
                 'slash.section': 'Diary',
@@ -1192,6 +1328,7 @@ window.__ModuleLoader__.load({
                 'slash.compact.desc': 'Write a diary entry first, then compact this conversation',
               },
               ja: {
+                ...dictionary(2),
                 'entry.title': '日記',
                 'entry.guide': 'コンテキストのチェックポイントと作業日記',
                 'slash.section': '日記',
@@ -1202,19 +1339,19 @@ window.__ModuleLoader__.load({
                 'slash.compact.label': '日記を書いてから圧縮',
                 'slash.compact.desc': '先に日記を書かせ、このターンが終わってから会話を圧縮する',
               },
-            });
+            }), 'dsh-diary: UI locale');
           }
           if (locale?.bind !== undefined) {
-            const bound = locale.bind('dsh-diary');
+            const bound = locale.bind(NS);
             t = (key, fallback) => {
               let value;
               try {
                 value = bound(key);
               } catch {
-                return fallback ?? key;
+                return fallbackText(key, fallback);
               }
               // 字典缺失时 bind 会把 key 原样返回：此时必须回退到给定的兜底文案。
-              return typeof value === 'string' && value !== '' && value !== key ? value : (fallback ?? key);
+              return typeof value === 'string' && value !== '' && value !== key ? value : fallbackText(key, fallback);
             };
           }
         } catch {
@@ -1230,15 +1367,17 @@ window.__ModuleLoader__.load({
         }, (props) => h(DiaryIcon, { size: typeof props?.size === 'number' ? props.size : 18 }))), 'dsh-diary: panellist');
 
         ctx.effect(() => slots.inject('main', () => slots.register({
-          name: 'main',
-          key: 'dsh-diary',
-        }, () => h(Panel))), 'dsh-diary: main panel');
+          name: 'main', key: 'dsh-diary', locale: NS,
+        }, (props) => h(Panel, { t: props?.t ?? t }))), 'dsh-diary: main panel');
+
+        ctx.effect(() => slots.inject('plugins.bundle.config', () => slots.register({
+          name: 'plugins.bundle.config', key: 'dsh-diary', locale: NS,
+        }, (props) => props?.view === 'page' ? h(BundleInfo, { t: props.t ?? t }) : null)), 'dsh-diary: bundle info');
 
         // 2) 右侧栏 tab
         ctx.effect(() => slots.inject('sidebar.right.pane.tab', () => slots.register({
-          name: 'sidebar.right.pane.tab',
-          key: 'dsh-diary',
-        }, (props) => h(SessionBody, { sessionId: props?.sessionId, compact: true }))), 'dsh-diary: rightbar body');
+          name: 'sidebar.right.pane.tab', key: 'dsh-diary', locale: NS,
+        }, (props) => h(SessionBody, { t: props?.t ?? t, sessionId: props?.sessionId, compact: true }))), 'dsh-diary: rightbar body');
 
         ctx.inject(['sidebarRightTabs'], (c) => {
           const tabs = c.sidebarRightTabs;
@@ -1269,18 +1408,18 @@ window.__ModuleLoader__.load({
         // 3) 会话视图
         ctx.effect(() => slots.inject('conversation.view', () => slots.register({
           name: 'conversation.view',
-          id: 'dsh-diary',
+          id: 'dsh-diary', locale: NS,
           order: 40,
           label: () => t('entry.title', '日记'),
-        }, (props) => h(SessionBody, { sessionId: props?.sessionId, compact: false }))), 'dsh-diary: conversation view');
+        }, (props) => h(SessionBody, { t: props?.t ?? t, sessionId: props?.sessionId, compact: false }))), 'dsh-diary: conversation view');
 
         // 4) 设置页
         ctx.effect(() => slots.inject('settings.section', () => slots.register({
           name: 'settings.section',
-          id: 'dsh-diary',
+          id: 'dsh-diary', locale: NS,
           order: 60,
           label: () => t('entry.title', '日记'),
-        }, () => h(Settings, { compact: false }))), 'dsh-diary: settings section');
+        }, (props) => h(Settings, { t: props?.t ?? t, compact: false }))), 'dsh-diary: settings section');
 
         // 5) `/` 菜单：自行注册一个 slash source（与 dsh-context 的 `/上下文` 同一做法）。
         //    不用 ctx.commandUi —— 它不是公开契约；也正因为绕开了命令目录，

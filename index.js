@@ -705,6 +705,15 @@ export function apply(ctx) {
   // -------------------------------------------------------------------- 工具
   ctx.inject(['tools'], (c) => {
     const disposes = makeTools(c, diary, {
+      failureSearchEnabled: process.env.DSH_DIARY_FAILURE_SEARCH !== '0',
+      workspace: (agent) => {
+        // wd.get() may supply the deployment launch directory for a Session without
+        // an original project. Require an explicit project, then use its CURRENT scope.
+        if (!agent?.session?.header?.cwd) return null;
+        // A failed scope lookup must not silently fall back to a different workspace.
+        const wd = svc(ctx, 'workingDirectory');
+        return wd?.get(agent.session) ?? null;
+      },
       meta: (agent, trigger) => {
         const sessionId = String(agent?.session?.id ?? '');
         const cached = sessionMeta.get(sessionId) ?? {};

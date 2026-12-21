@@ -6,13 +6,17 @@
 
 ## 安装
 
-在使用 DSH 桌面端的电脑上运行：
+**预发布版 [v0.2.0-rc.3](https://github.com/youdu041010/dsh-diary/releases/tag/v0.2.0-rc.3)** 适用于 DSH `0.2.2-rc.5` 或 `0.3.0-rc.4`。如需稳定版，请使用 [v0.1.0](https://github.com/youdu041010/dsh-diary/releases/tag/v0.1.0)。
+
+在 DSH 桌面端安装预发布版，运行以下命令。
 
 ```sh
-dsh plugin --profile desktop add https://github.com/youdu041010/dsh-diary/releases/download/v0.1.0/dsh-diary-0.1.0.tgz
+dsh plugin --profile desktop add https://github.com/youdu041010/dsh-diary/releases/download/v0.2.0-rc.3/dsh-diary-0.2.0-rc.3.tgz
 ```
 
-使用 Web 版时，把命令中的 `desktop` 改为 `web`。回到 DSH，在会话中输入 `/diary` 可以写下第一条日记，之后可在侧栏「日记」中查看和检索。
+也可下载 [ZIP 安装包](https://github.com/youdu041010/dsh-diary/releases/download/v0.2.0-rc.3/dsh-diary-0.2.0-rc.3.zip)，解压后在 DSH 的「插件 → 添加插件 → 本地目录」选择含 `package.json` 的 `dsh-diary` 文件夹。两种方式任选一种。升级前建议备份现有日记目录和设置。
+
+安装后在会话中输入 `/diary`，再从侧栏「日记」查看记录。日记面板、插件详情和设置页可查看或复制当前保存目录。
 
 ## 为什么这样触发（缓存安全）
 
@@ -69,10 +73,10 @@ dsh plugin --profile desktop add https://github.com/youdu041010/dsh-diary/releas
 
 ```markdown
 ---
-id: "20261108-113910-bnv6"
+id: "20261108-113910-demo"
 date: "2026-11-08"
 time: "11:39"
-title: "接上右侧栏 tab"
+title: "示例项目进度"
 session: "session-…"
 workspace: "/projects/example"
 agent: "main"           # main | subagent
@@ -83,7 +87,7 @@ contextTokens: 137000
 contextWindow: 200000
 tags: ["dsh", "plugin"]
 ---
-# 接上右侧栏 tab
+# 示例项目进度
 
 ## 今天做了什么
 …
@@ -104,6 +108,18 @@ tags: ["dsh", "plugin"]
 | `diary_write` | 写一条：`title` / `did` / `learned` / `pitfalls` / `advice` + `tags` / `files` |
 | `diary_search` | 跨工作区关键词检索（CJK 二元组），返回 id / 路径 / 摘要 |
 | `diary_read` | 按 id 或相对路径读全文 |
+| `diary_failure_search` | 按症状查找当前工作区的日记，或用核对码复查来源 |
+
+### 按症状查找历史记录
+
+在目标工作区的会话中提问，例如「请用 `diary_failure_search` 查找之前出现连接超时的记录，列出相关章节」。也可在日记面板编辑并复制示例，再到会话中自行发送。复制操作不会触发检索。
+
+- 输入 `query` 时只写简短症状，可选 `tool` 和 `limit`。默认最多返回 3 条，可设为 1 到 5 条。避免粘贴密钥和日志，输入可能进入会话记录或由模型提供方处理。
+- `references` 列出可见日记的 ID、章节、标题行号和核对码。工具不会返回原始标题、正文或命令。仅命中标题时会注明这一点。公开包未附带绑定特定工作区的核验卡，`verified` 为空。请结合原文判断历史做法是否适用。
+- 再次调用时只传 `{"reference":"上次返回的完整核对码"}`。工具会重新核对工作区、保存目录、可见性、章节位置和内容版本。记录被隐藏、删除或改写后，原核对码会失效。普通的 `diary_search` 和 `diary_read` 仍可跨工作区使用。
+- `ok` 且结果为空表示没有匹配记录。`invalid` 表示参数无效或查询疑似包含凭据。`unavailable` 表示无法可靠访问或核对来源，也可能是索引或检索范围超过限制。
+- 仅支持本地目录，路径中有目录联接或符号链接时可能无法检索。单篇超过 256 KiB 会被跳过。索引或合格正文合计超过 8 MiB、合格条目超过 1500 篇或候选片段超过 30000 个时，检索会停止。
+- 如需单独停用此工具，在宿主环境中设置 `DSH_DIARY_FAILURE_SEARCH=0`，再重新加载插件。
 
 ### `/` 菜单
 
