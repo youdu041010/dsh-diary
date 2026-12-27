@@ -94,6 +94,25 @@ async function waitFor(predicate, timeoutMs, stepMs = 200) {
   return false;
 }
 
+/**
+ * 等 agent 进入可执行 maintenance 的空闲态。
+ *
+ * DSH 0.4 的 compaction.compactNow(agent, signal) 自己调用
+ * agent.runMaintenance()，并要求 agent 的 phase 已经回到 idle。
+ * session 里的 turn/end 先落盘，驱动随后才把 phase 设为 idle，所以仅看
+ * 日志里的 turn 边界会在两者之间抢跑。优先用 agent.whenIdle()；旧宿主
+ * 没有该方法时再退回扫描 turn 边界。
+ */
+async function waitIdle(agent, timeoutMs) {
+  if (typeof agent?.whenIdle === 'function') {
+    const idle = Promise.resolve()
+      .then(() => agent.whenIdle())
+      .then(() => true, () => false);
+    return Promise.race([idle, wait(timeoutMs).then(() => false)]);
+  }
+  return waitFor(() => !hasOpenTurn(agent?.session), timeoutMs, 300);
+}
+
 export function apply(ctx) {
   const log = (line) => {
     try {
@@ -361,6 +380,9 @@ export function apply(ctx) {
       const settings = settingsOf();
       const fired = fireCheckpoint(agent, isCompact ? 'high' : 'manual', true);
       if (fired === false) return respond({ ok: false, error: '无法触发日记（会话不可用，或子代理日记已关闭）' }, 400);
+      // 快速的 followup 可能在返回前就已完成写入，先划定本次请求的起点。
+      const baseline = Date.now();
+      if (isCompact) pendingDone.delete(sessionId);
       try {
         agent.followup(fired);
       } catch (error) {
@@ -369,22 +391,16 @@ export function apply(ctx) {
       if (!isCompact) return respond({ ok: true, command, text: '已请求写一条日记，等模型下一步处理。' });
 
       // diary-compact：等这一轮把日记写成，再压缩。
-      const baseline = Date.now();
       const wrote = await waitFor(() => {
         const end = pendingDone.get(sessionId);
         return end !== undefined && end.at >= baseline;
       }, settings.compactWaitMs);
       pendingDone.delete(sessionId);
 
-      // diary_write 在 turn 内执行，此刻 openTurn 必然非 null；
-      // 而 compactNow 要求 idle，否则抛 ManualCompactionError('busy')。
-      // 本部署的 dsh-agent 没有 runMaintenance，dsh-diary 走兜底直接执行、
-      // 不会自行等待，所以必须在这里显式等这一轮结束。
-      const idle = await waitFor(
-        () => !hasOpenTurn(agent.session),
-        Number(settings.compactIdleWaitMs ?? 15000),
-        300,
-      );
+      // diary_write 在 turn 内执行，此刻 agent 仍在运行。
+      // 0.4 的 compactNow 要求 agent 已回到 idle；等 whenIdle() 而不是只等
+      // session 出现 turn/end，避免 phase 尚未切回 idle 时被当成 busy。
+      const idle = await waitIdle(agent, Number(settings.compactIdleWaitMs ?? 15000));
 
       const compaction = svc(ctx, 'compaction');
       if (compaction?.compactNow === undefined) {
@@ -407,20 +423,21 @@ export function apply(ctx) {
         return respond({ ok: false, command, error: '日记未写成，按设置跳过压缩。' }, 400);
       }
       try {
-        const runMaintenance = typeof agent.runMaintenance === 'function'
-          ? (job) => agent.runMaintenance(job)
-          : (job) => job(new AbortController().signal);
-        const result = await compaction.compactNow(
-          { session: agent.session, options: {}, runMaintenance },
-          new AbortController().signal,
-        );
+        // 有 runMaintenance 时必须传原始 Agent，保留其状态和方法绑定。
+        // 旧宿主缺少该方法时沿用原来的兼容对象。
+        const signal = new AbortController().signal;
+        const target = typeof agent.runMaintenance === 'function'
+          ? agent
+          : { session: agent.session, options: {}, runMaintenance: (job) => job(signal) };
+        const result = await compaction.compactNow(target, signal);
+        const status = wrote ? '日记已写入' : '日记未写成，已按设置继续压缩';
         if (result === null) {
-          return respond({ ok: true, command, text: '日记已写入；没有可压缩的历史。' });
+          return respond({ ok: true, command, text: `${status}；没有可压缩的历史。` });
         }
         return respond({
           ok: true,
           command,
-          text: `日记已写入；已压缩 ${result.shadowedSeqs.length} 项（约 ${result.shadowedTokenCount} tokens）。`,
+          text: `${status}；已压缩 ${result.shadowedSeqs.length} 项（约 ${result.shadowedTokenCount} tokens）。`,
         });
       } catch (error) {
         const reason = String(error?.code ?? error?.message ?? error);

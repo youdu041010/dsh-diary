@@ -6,6 +6,14 @@
 
 ## 安装
 
+### DSH 0.4.0-rc.1
+
+主分支源码版本为 `0.2.0-rc.4`。下载 [main 分支源码](https://github.com/youdu041010/dsh-diary/archive/refs/heads/main.zip) 并解压，在 DSH「插件 → 添加插件 → 本地目录」选择包含 `package.json` 的目录。升级前请备份日记目录和设置。已有安装请沿用原来的保存目录。
+
+`/diary-compact` 会等待本轮写入和 Agent 空闲，再把原始 Agent 与取消信号交给压缩服务。等待空闲超时会跳过压缩（`compactIdleWaitMs` 默认 15000 毫秒）。若设置允许写入失败后继续压缩，结果会明确标出写入失败。
+
+### 早期 DSH 安装包
+
 **预发布版 [v0.2.0-rc.3](https://github.com/youdu041010/dsh-diary/releases/tag/v0.2.0-rc.3)** 适用于 DSH `0.2.2-rc.5` 或 `0.3.0-rc.4`。如需稳定版，请使用 [v0.1.0](https://github.com/youdu041010/dsh-diary/releases/tag/v0.1.0)。
 
 在 DSH 桌面端安装预发布版，运行以下命令。

@@ -1,7 +1,7 @@
 {
   "name": "dsh-diary",
-  "version": "0.2.0-rc.3",
-  "engines": { "dsh": "0.2.2-rc.5 || 0.3.0-rc.4" },
+  "version": "0.2.0-rc.4",
+  "engines": { "dsh": "0.2.2-rc.5 || 0.3.0-rc.4 || ^0.4.0-rc.1" },
   "private": true,
   "description": "上下文日记，支持在当前工作区按症状检索历史记录并核对来源。",
   "license": "MIT",
